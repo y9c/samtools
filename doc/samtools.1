@@ -45,6 +45,8 @@ samtools \- Utilities for the Sequence Alignment/Map (SAM) format
 .PP
 samtools view -bt ref_list.txt -o aln.bam aln.sam.gz
 .PP
+samtools query -f '%qname\\t%qlen\\t%rname\\t%pos\\n' -e 'mapq > 30' aln.bam
+.PP
 samtools tview aln.sorted.bam ref.fasta
 .PP
 samtools quickcheck in1.bam in2.cram
@@ -163,6 +165,20 @@ and indexed input file.
 
 Options exist to change the output format from SAM to BAM or CRAM, so
 this command also acts as a file format conversion utility.
+
+.TP \"-------- query
+.B query
+samtools query
+.RI [ options ]
+.IR in.sam | in.bam | in.cram
+
+Extracts data from the input alignment file based on a format string.
+See the FILTER EXPRESSIONS section for a description of the available fields.
+The format string can contain arbitrary text, with special sequences to print
+data from the alignment file.
+`%` introduces a field name from the filter expression language, e.g. `%qname`
+for the query name. A literal `%` can be obtained with `%%`.
+The format string can also contain the standard `\\t`, `\\n`, and `\\\\` escape sequences.
 
 .TP \"-------- tview
 .B tview
@@ -1194,6 +1210,7 @@ for further authorship.
 .IR samtools-targetcut (1),
 .IR samtools-tview (1),
 .IR samtools-view (1),
+.IR samtools-query (1),
 .IR bcftools (1),
 .IR sam (5),
 .IR tabix (1)
