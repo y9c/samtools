@@ -189,8 +189,8 @@ static void usage(FILE *fp)
 "     flags          explain BAM flags\n"
 "     tview          text alignment viewer\n"
 "     view           SAM<->BAM<->CRAM conversion\n"
-"     query          extracts data from sam/bam/cram file based on a format string\n"
 "     depad          convert padded BAM to unpadded BAM\n"
+"     query          filter and extract alignments\n"
 "\n"
 "  -- Misc\n"
 "     help [cmd]     display this help message or help for [cmd]\n"
@@ -279,8 +279,8 @@ int main(int argc, char *argv[])
         return 1;
     }
     else if (strcmp(argv[1], "tview") == 0)   ret = bam_tview_main(argc-1, argv+1);
-    else if (strcmp(argv[1], "query") == 0)   ret = main_query(argc-1, argv+1);
     else if (strcmp(argv[1], "ampliconstats") == 0)     ret = main_ampliconstats(argc-1, argv+1);
+    else if (strcmp(argv[1], "query") == 0)     ret = main_query(argc-1, argv+1);
     else if (strcmp(argv[1], "version") == 0 || \
              strcmp(argv[1], "--version") == 0) {
         long_version();

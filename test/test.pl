@@ -3243,6 +3243,10 @@ sub test_query
     my ($opts,%args) = @_;
 
     my $threads = exists($args{threads}) ? " -@ $args{threads}" : "";
-    test_cmd($opts,out=>'dat/query.out',cmd=>"$$opts{bin}/samtools query -f '%qname\\t%qlen\\t%rname\\t%pos\\n' $$opts{path}/dat/test_input_1_a.sam");
-    test_cmd($opts,out=>'dat/query_filter.out',cmd=>"$$opts{bin}/samtools query -f '%qname\\t%qlen\\t%rname\\t%pos\\n' -e 'qlen > 60' $$opts{path}/dat/test_input_1_a.sam");
+    # Test for correct output
+    test_cmd($opts,out=>'dat/query.out',cmd=>"$$opts{bin}/samtools query -f '%qname\\t%qlen\\t%rlen\\t\$CIGAR\\t%rname\\t%pos\\t%[AS]\\t%[XS]\\n' $$opts{path}/dat/test_input_1_a.sam");
+    # Test percent escaping
+    test_cmd($opts,out=>'dat/query_escape.out',cmd=>"$$opts{bin}/samtools query -f '%%\\t%qname\\n' $$opts{path}/dat/test_input_1_a.sam");
+    # Test for graceful exit on invalid options
+    test_cmd($opts,out=>'dat/query_usage.out',err=>'dat/query_usage.err',cmd=>"$$opts{bin}/samtools query -h", want_fail=>1);
 }

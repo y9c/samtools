@@ -1,8 +1,8 @@
-/*  sam_query.c -- samtools query command
+/*  sam_query.c -- main sam-query command
 
     Copyright (C) 2023 Genome Research Ltd.
 
-    Author: VALENTIN GUIGON <valentin.guigon@curie.fr>
+    Author: VALERIU OHAN <vo2@sanger.ac.uk>
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -22,229 +22,199 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.  */
 
-#include <config.h>
+#include "samtools.h"
+#include "htslib/sam.h"
+#include "htslib/hts.h"
+#include "htslib/kstring.h"
 
-#include <stdlib.h>
 #include <string.h>
-#include <strings.h>
-#include <stdio.h>
-#include <unistd.h>
-#include <math.h>
 #include <inttypes.h>
 #include <getopt.h>
-#include <errno.h>
-#include <ctype.h>
-#include "htslib/sam.h"
-#include "htslib/faidx.h"
-#include "htslib/khash.h"
-#include "htslib/thread_pool.h"
-#include "htslib/hts_expr.h"
-#include "samtools.h"
-#include "sam_opts.h"
-#include "bedidx.h"
 
-typedef enum {
-    LITERAL,
-    FIELD
-} print_item_type;
+static void usage(FILE *fp)
+{
+    fprintf(fp,
+"Usage: samtools query [options] <in.bam|in.sam|in.cram>\n"
+"\n"
+"Options:\n"
+"  -f STR      Format string (see below for details)\n"
+"  -h          This help message\n"
+"\n"
+"Format string variables:\n"
+"  %%qname     Query name\n"
+"  %%qlen      Query length\n"
+"  %%rlen      Reference length\n"
+"  %%rname     Reference name\n"
+"  %%pos       Position\n"
+"  %%mapq      Mapping quality\n"
+"  $CIGAR     CIGAR string\n"
+"  %%seq       Sequence\n"
+"  %%qual      Quality values\n"
+"  %%[TAG]     Auxiliary tag value (e.g. %%[NM])\n"
+"\n"
+"Example:\n"
+"  samtools query -f '%%qname\\t%%qlen\\t%%[NM]\\n' in.bam\n"
+    );
+}
 
-typedef struct {
-    print_item_type type;
-    char *str; // for literal
-    hts_filter_t *filter; // for field
-} print_item;
-
-static print_item *parse_format_string(const char *fmt, int *n_items) {
+static void print_formatted_bam(sam_hdr_t *h, bam1_t *b, const char *fmt, FILE *fp)
+{
     const char *p = fmt;
-    int n = 0, m = 0;
-    print_item *items = NULL;
-    kstring_t ks = {0,0,0};
-
     while (*p) {
-        if (*p == '%') {
+        if (*p == '%' && *(p+1) == '%') {
+            fputc('%', fp);
+            p += 2;
+            continue;
+        }
+
+        if (*p == '%' && *(p+1) != '%') {
             p++;
-            if (*p == '%') {
-                kputc('%', &ks);
-            } else {
-                if (ks.l > 0) {
-                    if (n == m) {
-                        m = m? m<<1 : 16;
-                        items = realloc(items, m * sizeof(print_item));
+            if (strncmp(p, "qname", 5) == 0) {
+                fputs(bam_get_qname(b), fp);
+                p += 5;
+            } else if (strncmp(p, "qlen", 4) == 0) {
+                fprintf(fp, "%d", b->core.l_qseq);
+                p += 4;
+            } else if (strncmp(p, "rlen", 4) == 0) {
+                fprintf(fp, "%"PRId64, (int64_t) bam_cigar2rlen(b->core.n_cigar, bam_get_cigar(b)));
+                p += 4;
+            } else if (strncmp(p, "rname", 5) == 0) {
+                if (b->core.tid >= 0)
+                    fputs(sam_hdr_tid2name(h, b->core.tid), fp);
+                else
+                    fputc('*', fp);
+                p += 5;
+            } else if (strncmp(p, "pos", 3) == 0) {
+                fprintf(fp, "%"PRId64, (int64_t) b->core.pos + 1);
+                p += 3;
+            } else if (strncmp(p, "mapq", 4) == 0) {
+                fprintf(fp, "%d", b->core.qual);
+                p += 4;
+            } else if (strncmp(p, "seq", 3) == 0) {
+                uint8_t *s = bam_get_seq(b);
+                int i;
+                for (i = 0; i < b->core.l_qseq; i++) {
+                    fputc(seq_nt16_str[bam_seqi(s, i)], fp);
+                }
+                p += 3;
+            } else if (strncmp(p, "qual", 4) == 0) {
+                uint8_t *q = bam_get_qual(b);
+                int i;
+                if (q[0] == 0xff) {
+                    fputc('*', fp);
+                } else {
+                    for (i = 0; i < b->core.l_qseq; i++) {
+                        fputc(q[i] + 33, fp);
                     }
-                    items[n].type = LITERAL;
-                    items[n].str = ks_release(&ks);
-                    n++;
                 }
-                const char *q = p;
-                while (isalnum(*q) || *q == '_' || *q == '[' || *q == ']') q++;
-                char tmp = *q;
-                ((char*)q)[0] = 0;
-                if (n == m) {
-                    m = m? m<<1 : 16;
-                    items = realloc(items, m * sizeof(print_item));
+                p += 4;
+            } else if (*p == '[') {
+                char *ep = strchr(p + 1, ']');
+                if (ep) {
+                    char tag[3];
+                    int len = ep - (p + 1);
+                    if (len == 2) {
+                        strncpy(tag, p + 1, 2);
+                        tag[2] = '\0';
+                        uint8_t *s = bam_aux_get(b, tag);
+                        if (s) {
+                            char type = *s;
+                            if (type == 'A') {
+                                fputc(bam_aux2A(s), fp);
+                            } else if (type == 'c' || type == 'C' || type == 's' || type == 'S' || type == 'i' || type == 'I') {
+                                fprintf(fp, "%" PRId64, bam_aux2i(s));
+                            } else if (type == 'f' || type == 'd') {
+                                fprintf(fp, "%g", bam_aux2f(s));
+                            } else if (type == 'Z' || type == 'H') {
+                                fputs(bam_aux2Z(s), fp);
+                            }
+                        } else {
+                            fputc('.', fp);
+                        }
+                    } else {
+                        fputc('.', fp);
+                    }
+                    p = ep + 1;
+                } else {
+                    fputc(*p, fp);
+                    p++;
                 }
-                items[n].type = FIELD;
-                items[n].filter = hts_filter_init(p);
-                if (!items[n].filter) {
-                    print_error("query", "Could not compile expression \"%s\"", p);
-                    // FIXME: memory leak
-                    return NULL;
+            } else {
+                fputc('%', fp);
+            }
+        } else if (*p == '$') {
+             p++;
+             if (strncmp(p, "CIGAR", 5) == 0) {
+                uint32_t *cigar = bam_get_cigar(b);
+                int i;
+                for (i = 0; i < b->core.n_cigar; i++) {
+                    fprintf(fp, "%d%c", bam_cigar_oplen(cigar[i]), bam_cigar_opchr(cigar[i]));
                 }
-                n++;
-                ((char*)q)[0] = tmp;
-                p = q;
-                continue;
+                p += 5;
+            } else {
+                fputc('$', fp);
             }
         } else if (*p == '\\') {
             p++;
             switch (*p) {
-            case 't': kputc('\t', &ks); break;
-            case 'n': kputc('\n', &ks); break;
-            case '\\': kputc('\\', &ks); break;
-            default: kputc('\\', &ks); kputc(*p, &ks); break;
+                case 't': fputc('\t', fp); p++; break;
+                case 'n': fputc('\n', fp); p++; break;
+                default: fputc(*p++, fp); break;
             }
         } else {
-            kputc(*p, &ks);
+            fputc(*p++, fp);
         }
-        p++;
     }
-    if (ks.l > 0) {
-        if (n == m) {
-            m = m? m<<1 : 16;
-            items = realloc(items, m * sizeof(print_item));
-        }
-        items[n].type = LITERAL;
-        items[n].str = ks_release(&ks);
-        n++;
-    }
-    *n_items = n;
-    return items;
 }
 
-static void print_formatted_bam(const sam_hdr_t *h, const bam1_t *b, print_item *items, int n_items) {
-    hts_expr_val_t res = HTS_EXPR_VAL_INIT;
-    for (int i = 0; i < n_items; i++) {
-        if (items[i].type == LITERAL) {
-            printf("%s", items[i].str);
-        } else {
-            if (hts_filter_eval2(items[i].filter, (void *)b, NULL, &res) < 0) {
-                // error
-            }
-            if (res.is_str) {
-                printf("%s", res.s.s);
-            } else {
-                printf("%f", res.d);
-            }
-        }
-    }
-    hts_expr_val_free(&res);
-}
 
 int main_query(int argc, char *argv[])
 {
-    samFile *in = 0;
-    char *fn_in = 0;
-    sam_hdr_t *header = NULL;
-    sam_global_args ga = SAM_GLOBAL_ARGS_INIT;
-    htsThreadPool p = {NULL, 0};
-    int ret = 0;
-    char* fmt = NULL;
-    hts_filter_t *filter = NULL;
-    print_item *items = NULL;
-    int n_items = 0;
-
-    static const struct option lopts[] = {
-        SAM_OPT_GLOBAL_OPTIONS('-', 0, 'O', 0, 'T', '@'),
-        { NULL, 0, NULL, 0 }
-    };
-
+    char *format_string = NULL;
     int c;
-    while ((c = getopt_long(argc, argv, "e:f:", lopts, NULL)) >= 0) {
+
+    while ((c = getopt(argc, argv, "f:h")) != -1) {
         switch (c) {
-        case 'e':
-            if (!(filter = hts_filter_init(optarg))) {
-                print_error("query", "Couldn't initialise filter");
+            case 'f':
+                format_string = optarg;
+                break;
+            case 'h':
+                usage(stderr);
                 return 1;
-            }
-            break;
-        case 'f':
-            fmt = optarg;
-            break;
-        default:
-            if (parse_sam_global_opt(c, optarg, lopts, &ga) != 0)
+            case '?':
+                usage(stderr);
                 return 1;
-            break;
+            default:
+                break;
         }
     }
 
-    if (argc == optind && isatty(STDIN_FILENO)) {
+    if (!format_string) {
+        usage(stderr);
         return 1;
     }
-    fn_in = (optind < argc)? argv[optind] : "-";
 
-    if (fmt) {
-        items = parse_format_string(fmt, &n_items);
-        if (!items) return 1;
+    const char *fname = (optind < argc) ? argv[optind] : "-";
+    samFile *in = sam_open(fname, "r");
+    if (!in) {
+        print_error_errno("query", "Cannot open input file \"%s\"", fname);
+        return 1;
     }
-
-    if ((in = sam_open_format(fn_in, "r", &ga.in)) == 0) {
-        print_error_errno("query", "failed to open \"%s\" for reading", fn_in);
-        ret = 1;
-        goto query_end;
-    }
-    if (ga.reference) {
-        if (hts_set_fai_filename(in, ga.reference) != 0) {
-            fprintf(stderr, "[main_query] failed to use reference \"%s\".\n", ga.reference);
-            ret = 1;
-            goto query_end;
-        }
-    }
-    if ((header = sam_hdr_read(in)) == 0) {
-        fprintf(stderr, "[main_query] fail to read the header from \"%s\".\n", fn_in);
-        ret = 1;
-        goto query_end;
-    }
-
-    if (ga.nthreads > 1) {
-        if (!(p.pool = hts_tpool_init(ga.nthreads))) {
-            fprintf(stderr, "Error creating thread pool\n");
-            ret = 1;
-            goto query_end;
-        }
-        hts_set_opt(in,  HTS_OPT_THREAD_POOL, &p);
+    sam_hdr_t *h = sam_hdr_read(in);
+    if (!h) {
+        fprintf(stderr, "Failed to read header for \"%s\"\n", fname);
+        return 1;
     }
 
     bam1_t *b = bam_init1();
-    int r;
-    errno = 0;
-    while ((r = sam_read1(in, header, b)) >= 0) { // read one alignment from `in'
-        if (filter && !sam_passes_filter(header, b, filter))
-            continue;
-        if (items)
-            print_formatted_bam(header, b, items, n_items);
+
+    while (sam_read1(in, h, b) >= 0) {
+        print_formatted_bam(h, b, format_string, stdout);
     }
-    if (r < -1) {
-        print_error_errno("query", "error reading file \"%s\"", fn_in);
-        ret = 1;
-    }
+
     bam_destroy1(b);
+    sam_hdr_destroy(h);
+    sam_close(in);
 
- query_end:
-    if (in) check_sam_close("query", in, fn_in, "standard input", &ret);
-    sam_global_args_free(&ga);
-    if ( header ) sam_hdr_destroy(header);
-    if (filter) hts_filter_free(filter);
-    if (items) {
-        for (int i = 0; i < n_items; i++) {
-            if (items[i].type == LITERAL) {
-                free(items[i].str);
-            } else {
-                hts_filter_free(items[i].filter);
-            }
-        }
-        free(items);
-    }
-    if (p.pool) hts_tpool_destroy(p.pool);
-
-    return ret;
+    return 0;
 }

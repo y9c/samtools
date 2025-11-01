@@ -1,0 +1,19 @@
+Usage: samtools query [options] <in.bam|in.sam|in.cram>
+
+Options:
+  -f STR      Format string (see below for details)
+  -h          This help message
+
+Format string variables:
+  %qname     Query name
+  %qlen      Query length
+  %rname     Reference name
+  %pos       Position
+  %mapq      Mapping quality
+  $CIGAR     CIGAR string
+  %seq       Sequence
+  %qual      Quality values
+  %[TAG]     Auxiliary tag value (e.g. %[NM])
+
+Example:
+  samtools query -f '%qname\t%qlen\t%[NM]\n' in.bam
