@@ -72,6 +72,7 @@ test_large_positions($opts);
 test_ampliconclip($opts);
 test_ampliconclip($opts, threads=>2);
 test_ampliconstats($opts, threads=>2);
+test_query($opts);
 
 print "\nNumber of tests:\n";
 printf "    total            .. %d\n", $$opts{nok}+$$opts{nfailed}+$$opts{nxfail}+$$opts{nxpass};
@@ -3235,4 +3236,17 @@ sub test_ampliconstats
     my $threads = exists($args{threads}) ? " -@ $args{threads}" : "";
     test_cmd($opts, out=>'ampliconstats/stats.expected.txt', cmd=>"$$opts{bin}/samtools ampliconstats${threads} -S -t 50 -d 1,20,100 $$opts{path}/ampliconclip/ac_test.bed @inputs | egrep -v 'Samtools version|Command line'");
     test_cmd($opts, out=>'ampliconstats/stats_mixed.expected.txt', cmd=>"$$opts{bin}/samtools ampliconstats${threads} -c 0 $$opts{path}/ampliconclip/multi_ref.bed $$opts{path}/ampliconstats/mixed_clipped.sam | egrep -v 'Samtools version|Command line'");
+}
+
+sub test_query
+{
+    my ($opts,%args) = @_;
+
+    my $threads = exists($args{threads}) ? " -@ $args{threads}" : "";
+    # Test for correct output
+    test_cmd($opts,out=>'dat/query.out',cmd=>"$$opts{bin}/samtools query -f '%qname\\t%qlen\\t%rlen\\t\$CIGAR\\t%rname\\t%pos\\t%[AS]\\t%[XS]\\n' $$opts{path}/dat/test_input_1_a.sam");
+    # Test percent escaping
+    test_cmd($opts,out=>'dat/query_escape.out',cmd=>"$$opts{bin}/samtools query -f '%%\\t%qname\\n' $$opts{path}/dat/test_input_1_a.sam");
+    # Test for graceful exit on invalid options
+    test_cmd($opts,out=>'dat/query_usage.out',err=>'dat/query_usage.err',cmd=>"$$opts{bin}/samtools query -h", want_fail=>1);
 }

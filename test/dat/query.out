@@ -1,0 +1,15 @@
+r000	10	10	10M	insert	50	.	.
+r000	10	10	10M	insert	80	.	.
+r001	19	16	8M4I4M1D3M	ref1	7	.	.
+r002	17	10	1S2I6M1P1I1P1I4M2I	ref1	9	.	.
+r003	6	6	5H6M	ref1	9	.	.
+r004	12	25	6M14N1I5M	ref1	16	.	.
+r003	5	5	6H5M	ref1	29	.	.
+r001	9	9	9M	ref1	37	.	.
+x1	20	20	20M	ref2	1	.	.
+x2	21	21	21M	ref2	2	.	.
+x3	26	22	9M4I13M	ref2	6	.	.
+x4	25	25	25M	ref2	10	.	.
+x5	24	24	24M	ref2	12	.	.
+x6	23	23	23M	ref2	14	.	.
+u1	23	23	23M	*	0	.	.
